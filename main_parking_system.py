@@ -31,6 +31,7 @@ from core.face_engine import FaceEngine
 from core.plate_engine import PlateEngine
 from core.vehicle_tracker import VehicleTracker
 from core.barrier_controller import BarrierController
+from core.voice_notifier import VoiceNotifier
 from web.app import web_state, start_web_server_thread
 
 
@@ -279,6 +280,13 @@ class DualCameraSmartParking:
         print("[Init] Initializing Hardware Barrier Controller (SG90 Servos & Buttons)...")
         self.barrier_controller = BarrierController(action_callback=self._on_hardware_action)
 
+        # 6b. Initialize Offline Vietnamese Voice Notifier (USB / PipeWire Speaker)
+        self.voice = VoiceNotifier(
+            audio_dir=getattr(config, "VOICE_AUDIO_DIR", config.BASE_DIR / "assets" / "audio"),
+            enabled=getattr(config, "ENABLE_VOICE_AUDIO", True),
+            volume=getattr(config, "VOICE_VOLUME", 1.0),
+        )
+
         # 7. Initialize Web Dashboard Server (Flask Daemon Thread)
         self.enable_web = getattr(config, "ENABLE_WEB_SERVER", True)
         if self.enable_web:
@@ -405,49 +413,57 @@ class DualCameraSmartParking:
                 elif action == "view_gate":
                     self.active_view = "gate"
                     self.sidebar_open = False
-                elif action in ("open_entry_barrier", "open_exit_barrier", "close_barriers", "swap_cameras"):
+                elif action in (
+                    "checkin",
+                    "checkout",
+                    "find_car",
+                    "open_entry_barrier",
+                    "open_exit_barrier",
+                    "close_barriers",
+                    "swap_cameras",
+                ):
                     self._ui_pending_action = action
                     self.sidebar_open = False
                 return
 
         # Clicking outside open sidebar closes it
-        if self.sidebar_open and x > 225:
+        if self.sidebar_open and x > 245:
             self.sidebar_open = False
 
     def render_unified_window(self, display_tracking: np.ndarray, display_gate: np.ndarray) -> np.ndarray:
-        """Compose a single main window with top bar, collapsible sidebar, and dedicated bottom status panel."""
-        active_frame = display_tracking if self.active_view == "tracking" else display_gate
-        h, w = active_frame.shape[:2]
-        bar_h = 38
-        footer_h = 76
+        """Compose a native 800x480 unified window with top bar, 4:3 camera viewport, info/control panel, and bottom status bar."""
+        canvas_w = max(640, int(getattr(config, "GUI_WINDOW_WIDTH", 800)))
+        canvas_h = max(400, int(getattr(config, "GUI_WINDOW_HEIGHT", 480)))
+        bar_h = 42
+        footer_h = 84
+        mid_h = canvas_h - bar_h - footer_h
 
-        canvas = np.zeros((h + bar_h + footer_h, w, 3), dtype=np.uint8)
-        canvas[bar_h : bar_h + h, :] = active_frame
-
-        # Top App Bar
-        cv2.rectangle(canvas, (0, 0), (w, bar_h), (24, 28, 38), -1)
-        cv2.line(canvas, (0, bar_h - 1), (w, bar_h - 1), (70, 80, 100), 1)
-
+        canvas = np.full((canvas_h, canvas_w, 3), (16, 19, 26), dtype=np.uint8)
         buttons: List[Tuple[Tuple[int, int, int, int], str]] = []
 
+        # ------------------------------------------------------------------
+        # 1. Top App Bar (y: 0 .. bar_h)
+        # ------------------------------------------------------------------
+        cv2.rectangle(canvas, (0, 0), (canvas_w, bar_h), (24, 28, 38), -1)
+        cv2.line(canvas, (0, bar_h - 1), (canvas_w, bar_h - 1), (70, 80, 100), 1)
+
         # Sidebar Toggle Button [= MENU]
-        menu_box = (8, 5, 102, 33)
+        menu_box = (8, 5, 114, bar_h - 5)
         menu_bg = (180, 110, 30) if self.sidebar_open else (50, 62, 85)
         cv2.rectangle(canvas, (menu_box[0], menu_box[1]), (menu_box[2], menu_box[3]), menu_bg, -1)
         cv2.rectangle(canvas, (menu_box[0], menu_box[1]), (menu_box[2], menu_box[3]), (130, 160, 210), 1)
-        cv2.putText(canvas, "= MENU", (18, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(canvas, "= MENU", (20, 27), cv2.FONT_HERSHEY_SIMPLEX, 0.54, (255, 255, 255), 1, cv2.LINE_AA)
         buttons.append((menu_box, "toggle_sidebar"))
 
-        # Quick Camera Switch Tabs in Top Bar (Gate first since Gate is default)
-        tab_gate = (114, 5, 254, 33)
-        tab_track = (262, 5, 392, 33)
-
-        gate_bg = (160, 100, 20) if self.active_view == "gate" else (38, 44, 58)
-        track_bg = (160, 100, 20) if self.active_view == "tracking" else (38, 44, 58)
+        # Quick Camera Switch Tabs (Gate first since Gate is default)
+        tab_gate = (122, 5, 290, bar_h - 5)
+        tab_track = (298, 5, 456, bar_h - 5)
+        gate_bg = (165, 102, 22) if self.active_view == "gate" else (38, 44, 58)
+        track_bg = (165, 102, 22) if self.active_view == "tracking" else (38, 44, 58)
         cv2.rectangle(canvas, (tab_gate[0], tab_gate[1]), (tab_gate[2], tab_gate[3]), gate_bg, -1)
         cv2.rectangle(canvas, (tab_track[0], tab_track[1]), (tab_track[2], tab_track[3]), track_bg, -1)
-        cv2.putText(canvas, "CAM CONG (GATE)", (122, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 255, 255), 1, cv2.LINE_AA)
-        cv2.putText(canvas, "CAM TRACKING", (272, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(canvas, "CAM CONG (GATE)", (132, 27), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(canvas, "CAM TRACKING", (312, 27), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1, cv2.LINE_AA)
         buttons.append((tab_gate, "view_gate"))
         buttons.append((tab_track, "view_tracking"))
 
@@ -464,12 +480,157 @@ class DualCameraSmartParking:
         else:
             pill_bg = (62, 66, 74)
             pill_txt = "GATE: CHO QUET"
-        cv2.rectangle(canvas, (w - 175, 6), (w - 8, 32), pill_bg, -1)
-        cv2.putText(canvas, pill_txt, (w - 165, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 255, 255), 1, cv2.LINE_AA)
+        pill_x1 = canvas_w - 196
+        cv2.rectangle(canvas, (pill_x1, 5), (canvas_w - 8, bar_h - 5), pill_bg, -1)
+        (pw, _), _ = cv2.getTextSize(pill_txt, cv2.FONT_HERSHEY_SIMPLEX, 0.47, 1)
+        cv2.putText(
+            canvas,
+            pill_txt,
+            (pill_x1 + max(8, (188 - pw) // 2), 27),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.47,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
 
-        # Dedicated Bottom Status Panel (Gray = Idle, Green = Success, Red = Error)
-        fy1 = bar_h + h
-        fy2 = fy1 + footer_h
+        # ------------------------------------------------------------------
+        # 2. Middle Area: Left 4:3 Camera Feed + Right Live Info & Touch Panel
+        # ------------------------------------------------------------------
+        active_frame = display_tracking if self.active_view == "tracking" else display_gate
+        src_h, src_w = active_frame.shape[:2]
+        cam_w = min(canvas_w - 260, int(round(mid_h * (src_w / max(src_h, 1)))))
+        cam_h = mid_h
+        resized_cam = cv2.resize(active_frame, (cam_w, cam_h), interpolation=cv2.INTER_AREA)
+        canvas[bar_h : bar_h + cam_h, 0:cam_w] = resized_cam
+        cv2.line(canvas, (cam_w, bar_h), (cam_w, bar_h + mid_h), (65, 76, 98), 1)
+
+        # Right Live Info & Touch Panel (x: cam_w .. canvas_w, y: bar_h .. bar_h + mid_h)
+        px1 = cam_w + 1
+        px2 = canvas_w
+        panel_w = px2 - px1
+        cv2.rectangle(canvas, (px1, bar_h), (px2, bar_h + mid_h), (20, 24, 34), -1)
+
+        # Compute live slot & zone stats
+        zone_counts = {"A": [0, 0], "B": [0, 0], "C": [0, 0], "D": [0, 0]}
+        total_occupied = 0
+        for _sid, s_info in self.current_occupancy.items():
+            z_id = s_info.get("zone_id", "")
+            if z_id in zone_counts:
+                zone_counts[z_id][1] += 1
+                if s_info.get("occupied"):
+                    zone_counts[z_id][0] += 1
+                    total_occupied += 1
+        total_slots = max(len(self.current_occupancy), int(getattr(config, "PARKING_MAX_CAPACITY", 12)))
+        active_cars = max(self._cached_active_count, total_occupied)
+        vacant_slots = max(0, total_slots - active_cars)
+
+        # Section 1: Capacity Card
+        c1_y1 = bar_h + 10
+        c1_y2 = c1_y1 + 96
+        cv2.rectangle(canvas, (px1 + 10, c1_y1), (px2 - 10, c1_y2), (28, 34, 48), -1)
+        cv2.rectangle(canvas, (px1 + 10, c1_y1), (px2 - 10, c1_y2), (62, 76, 102), 1)
+        cv2.putText(canvas, "TRANG THAI BAI DO", (px1 + 20, c1_y1 + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (0, 220, 255), 1, cv2.LINE_AA)
+
+        cap_color = (70, 235, 110) if vacant_slots > 2 else ((0, 200, 255) if vacant_slots > 0 else (70, 90, 255))
+        cv2.putText(
+            canvas,
+            f"DANG DO: {active_cars}/{total_slots}  |  TRONG: {vacant_slots}",
+            (px1 + 20, c1_y1 + 52),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.54,
+            cap_color,
+            2,
+            cv2.LINE_AA,
+        )
+        zone_line = (
+            f"A:{zone_counts['A'][0]}/{zone_counts['A'][1]}  "
+            f"B:{zone_counts['B'][0]}/{zone_counts['B'][1]}  "
+            f"C:{zone_counts['C'][0]}/{zone_counts['C'][1]}  "
+            f"D:{zone_counts['D'][0]}/{zone_counts['D'][1]}"
+        )
+        cv2.putText(canvas, zone_line, (px1 + 20, c1_y1 + 80), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (215, 222, 235), 1, cv2.LINE_AA)
+
+        # Section 2: Barrier & Last Transaction Card
+        c2_y1 = c1_y2 + 10
+        c2_y2 = c2_y1 + 104
+        cv2.rectangle(canvas, (px1 + 10, c2_y1), (px2 - 10, c2_y2), (28, 34, 48), -1)
+        cv2.rectangle(canvas, (px1 + 10, c2_y1), (px2 - 10, c2_y2), (62, 76, 102), 1)
+
+        entry_open = self.barrier_controller.entry_state == "OPEN"
+        exit_open = self.barrier_controller.exit_state == "OPEN"
+        cv2.circle(canvas, (px1 + 24, c2_y1 + 22), 5, (60, 230, 100) if entry_open else (90, 100, 120), -1)
+        cv2.putText(
+            canvas,
+            f"VAO: {'MO' if entry_open else 'DONG'}",
+            (px1 + 35, c2_y1 + 27),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.46,
+            (235, 240, 248),
+            1,
+            cv2.LINE_AA,
+        )
+        mid_x = px1 + panel_w // 2 + 6
+        cv2.circle(canvas, (mid_x, c2_y1 + 22), 5, (60, 230, 100) if exit_open else (90, 100, 120), -1)
+        cv2.putText(
+            canvas,
+            f"RA: {'MO' if exit_open else 'DONG'}",
+            (mid_x + 11, c2_y1 + 27),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.46,
+            (235, 240, 248),
+            1,
+            cv2.LINE_AA,
+        )
+        cv2.line(canvas, (px1 + 18, c2_y1 + 40), (px2 - 18, c2_y1 + 40), (50, 60, 82), 1)
+
+        cv2.putText(canvas, "GIAO DICH GAN NHAT:", (px1 + 20, c2_y1 + 59), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (150, 165, 190), 1, cv2.LINE_AA)
+        tx_text = (self.last_transaction_info or "Chua co giao dich").strip()
+        tx_words = tx_text.split()
+        tx_line1, tx_line2 = "", ""
+        for word in tx_words:
+            if not tx_line1:
+                tx_line1 = word[:32]
+            elif len(tx_line1) + 1 + len(word) <= 32 and not tx_line2:
+                tx_line1 += " " + word
+            elif not tx_line2:
+                tx_line2 = word[:32]
+            elif len(tx_line2) + 1 + len(word) <= 32:
+                tx_line2 += " " + word
+            else:
+                break
+        cv2.putText(canvas, tx_line1, (px1 + 20, c2_y1 + 78), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (240, 244, 250), 1, cv2.LINE_AA)
+        if tx_line2:
+            cv2.putText(canvas, tx_line2, (px1 + 20, c2_y1 + 96), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (200, 210, 225), 1, cv2.LINE_AA)
+
+        # Section 3: Touch-Friendly Quick Action Buttons (2x2 Grid)
+        btn_y1 = c2_y2 + 12
+        btn_h = 52
+        btn_gap = 10
+        half_w = (panel_w - 30) // 2
+        bx_left1, bx_left2 = px1 + 10, px1 + 10 + half_w
+        bx_right1, bx_right2 = bx_left2 + 10, px2 - 10
+
+        quick_btns = [
+            ((bx_left1, btn_y1, bx_left2, btn_y1 + btn_h), "checkin", "CHECK-IN [I]", (32, 132, 64), (105, 230, 140)),
+            ((bx_right1, btn_y1, bx_right2, btn_y1 + btn_h), "checkout", "CHECK-OUT [O]", (168, 96, 24), (240, 185, 100)),
+            ((bx_left1, btn_y1 + btn_h + btn_gap, bx_left2, btn_y1 + 2 * btn_h + btn_gap), "find_car", "TIM XE [F]", (120, 68, 150), (200, 150, 235)),
+            ((bx_right1, btn_y1 + btn_h + btn_gap, bx_right2, btn_y1 + 2 * btn_h + btn_gap), "swap_cameras", "DOI CAM [W]", (52, 64, 88), (130, 155, 200)),
+        ]
+        for box, act, lbl, bg, border in quick_btns:
+            cv2.rectangle(canvas, (box[0], box[1]), (box[2], box[3]), bg, -1)
+            cv2.rectangle(canvas, (box[0], box[1]), (box[2], box[3]), border, 1)
+            (lw, lh), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_DUPLEX, 0.48, 1)
+            lx = box[0] + max(4, (box[2] - box[0] - lw) // 2)
+            ly = box[1] + (box[3] - box[1] + lh) // 2
+            cv2.putText(canvas, lbl, (lx, ly), cv2.FONT_HERSHEY_DUPLEX, 0.48, (255, 255, 255), 1, cv2.LINE_AA)
+            buttons.append((box, act))
+
+        # ------------------------------------------------------------------
+        # 3. Dedicated Bottom Status Panel (Gray = Idle, Green = Success, Red = Error)
+        # ------------------------------------------------------------------
+        fy1 = bar_h + mid_h
+        fy2 = canvas_h
         if has_active_result and self.gate_result_type == "success":
             panel_bg = (30, 140, 50)
             panel_border = (120, 255, 140)
@@ -486,49 +647,51 @@ class DualCameraSmartParking:
             panel_title = "MOI BAN CHECK-IN / CHECK-OUT"
             panel_detail = "Nhan nut Vao [I] hoac Ra [O] de xac thuc bien so va khuon mat"
 
-        cv2.rectangle(canvas, (0, fy1), (w, fy2), (16, 19, 26), -1)
-        cv2.rectangle(canvas, (10, fy1 + 6), (w - 10, fy2 - 6), panel_bg, -1)
-        cv2.rectangle(canvas, (10, fy1 + 6), (w - 10, fy2 - 6), panel_border, 2)
+        cv2.rectangle(canvas, (0, fy1), (canvas_w, fy2), (16, 19, 26), -1)
+        cv2.rectangle(canvas, (8, fy1 + 6), (canvas_w - 8, fy2 - 6), panel_bg, -1)
+        cv2.rectangle(canvas, (8, fy1 + 6), (canvas_w - 8, fy2 - 6), panel_border, 2)
 
         # Center-aligned large title + detail line
-        (tw, _), _ = cv2.getTextSize(panel_title, cv2.FONT_HERSHEY_SIMPLEX, 0.72, 2)
-        tx = max(20, (w - tw) // 2)
-        cv2.putText(canvas, panel_title, (tx, fy1 + 34), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
+        (tw, _), _ = cv2.getTextSize(panel_title, cv2.FONT_HERSHEY_SIMPLEX, 0.78, 2)
+        tx = max(18, (canvas_w - tw) // 2)
+        cv2.putText(canvas, panel_title, (tx, fy1 + 37), cv2.FONT_HERSHEY_SIMPLEX, 0.78, (255, 255, 255), 2, cv2.LINE_AA)
 
-        detail_short = panel_detail[:74]
-        (dw, _), _ = cv2.getTextSize(detail_short, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)
-        dx = max(20, (w - dw) // 2)
-        cv2.putText(canvas, detail_short, (dx, fy1 + 58), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (240, 240, 240), 1, cv2.LINE_AA)
+        detail_short = panel_detail[:82]
+        (dw, _), _ = cv2.getTextSize(detail_short, cv2.FONT_HERSHEY_SIMPLEX, 0.50, 1)
+        dx = max(18, (canvas_w - dw) // 2)
+        cv2.putText(canvas, detail_short, (dx, fy1 + 64), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (242, 242, 242), 1, cv2.LINE_AA)
 
-        # Collapsible Sidebar Drawer Overlay
+        # ------------------------------------------------------------------
+        # 4. Collapsible Sidebar Drawer Overlay (fits cleanly above footer)
+        # ------------------------------------------------------------------
         if self.sidebar_open:
-            sb_w = 220
+            sb_w = 240
             overlay = canvas.copy()
-            cv2.rectangle(overlay, (0, bar_h), (sb_w, h + bar_h), (16, 20, 30), -1)
-            cv2.addWeighted(overlay, 0.90, canvas, 0.10, 0, canvas)
-            cv2.line(canvas, (sb_w, bar_h), (sb_w, h + bar_h), (100, 130, 175), 2)
+            cv2.rectangle(overlay, (0, bar_h), (sb_w, fy1), (16, 20, 30), -1)
+            cv2.addWeighted(overlay, 0.92, canvas, 0.08, 0, canvas)
+            cv2.line(canvas, (sb_w, bar_h), (sb_w, fy1), (100, 130, 175), 2)
 
-            cv2.putText(canvas, "CHON CHE DO XEM", (14, bar_h + 26), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (0, 220, 255), 1, cv2.LINE_AA)
+            cv2.putText(canvas, "MENU DIEU KHIEN", (14, bar_h + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (0, 220, 255), 1, cv2.LINE_AA)
 
             sidebar_items = [
-                ("1. Cam Cong (Check-in/out)", "view_gate", self.active_view == "gate"),
-                ("2. Cam Tracking (Bai do)", "view_tracking", self.active_view == "tracking"),
+                ("1. Cam Cong (Gate)", "view_gate", self.active_view == "gate"),
+                ("2. Cam Tracking (Bai)", "view_tracking", self.active_view == "tracking"),
                 ("Mo Barrier Vao [1]", "open_entry_barrier", False),
                 ("Mo Barrier Ra [2]", "open_exit_barrier", False),
                 ("Dong Barrier [C]", "close_barriers", False),
                 ("Doi 2 Camera [W]", "swap_cameras", False),
                 ("Dong Sidebar [M]", "close_sidebar", False),
             ]
-            y_cursor = bar_h + 40
+            y_cursor = bar_h + 36
             for label, act, is_active in sidebar_items:
-                box = (12, y_cursor, sb_w - 12, y_cursor + 34)
+                box = (12, y_cursor, sb_w - 12, y_cursor + 36)
                 bg = (175, 105, 25) if is_active else (38, 46, 62)
                 border = (0, 220, 255) if is_active else (80, 95, 120)
                 cv2.rectangle(canvas, (box[0], box[1]), (box[2], box[3]), bg, -1)
                 cv2.rectangle(canvas, (box[0], box[1]), (box[2], box[3]), border, 1)
-                cv2.putText(canvas, label, (box[0] + 10, box[1] + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 255, 255), 1, cv2.LINE_AA)
+                cv2.putText(canvas, label, (box[0] + 10, box[1] + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (255, 255, 255), 1, cv2.LINE_AA)
                 buttons.append((box, act))
-                y_cursor += 42
+                y_cursor += 44
 
         self._ui_buttons = buttons
         return canvas
@@ -698,6 +861,7 @@ class DualCameraSmartParking:
             )
             print(f"[MANUAL APPROVE] {self.last_status_msg}")
             self.barrier_controller.open_exit_barrier()
+            self.voice.speak("manual_exit_approved")
 
             self._db_cache_dirty = True
             if self.enable_web:
@@ -775,6 +939,7 @@ class DualCameraSmartParking:
                     f"Bai xe da day ({active_now}/{max_cap} o do), vui long cho xe ra",
                 )
                 self.barrier_controller.close_entry_barrier()
+                self.voice.speak("parking_full")
                 print(f"\n[ALERT] {self.last_status_msg}")
                 return
 
@@ -803,6 +968,7 @@ class DualCameraSmartParking:
                 self.barrier_status = "BARRIER: LOCKED (CANH BAO)"
                 self.set_gate_result("error", "CHECK-IN THAT BAI", "Khong nhan dien duoc khuon mat tai xe")
                 self.barrier_controller.close_entry_barrier()
+                self.voice.speak("no_face")
                 print("\n[ERROR] Check-in That bai: Khong tim thay khuon mat tai xe rõ rang.")
                 print("[GUIDE] Vui long nhin thang vao Camera cong va an [I] de thu lai.")
 
@@ -820,6 +986,7 @@ class DualCameraSmartParking:
                 self.barrier_status = "BARRIER: LOCKED (NO PLATE)"
                 self.set_gate_result("error", "CHECK-IN THAT BAI", "Chua doc duoc bien so xe ro rang")
                 self.barrier_controller.close_entry_barrier()
+                self.voice.speak("no_plate")
                 print("\n[ERROR] Check-in That bai: Khong doc duoc bien so xe hop le qua multi-frame OCR.")
 
                 res_frame = gate_frame.copy()
@@ -844,6 +1011,7 @@ class DualCameraSmartParking:
                     f"Bien so {plate_str} dang gui o Phien #{dup_id}",
                 )
                 self.barrier_controller.close_entry_barrier()
+                self.voice.speak("duplicate_plate")
                 print(f"\n[ALERT] {self.last_status_msg}")
 
                 res_frame = gate_frame.copy()
@@ -875,6 +1043,7 @@ class DualCameraSmartParking:
             print(f"[SUCCESS] {self.last_status_msg}")
             print(f"[GATE] Cong barrier MO cho xe #{session_id} vao bai. (Pending auto-assign to next car track)")
             self.barrier_controller.open_entry_barrier()
+            self.voice.speak("checkin_success")
 
             res_frame = gate_frame.copy()
             self.plate_engine.draw_plates(res_frame, detected_plates)
@@ -958,6 +1127,7 @@ class DualCameraSmartParking:
                 )
                 print(f"[SUCCESS] XAC THUC HOP LE (BIEN SO + KHUON MAT)! Xe ra bai. {self.last_status_msg}")
                 self.barrier_controller.open_exit_barrier()
+                self.voice.speak("checkout_success")
 
                 # Clean up track mapping & restore pool for this session
                 with self._session_lock:
@@ -974,6 +1144,14 @@ class DualCameraSmartParking:
                 self.set_gate_result("error", "CHECK-OUT THAT BAI", verification["tx_info"])
                 print(f"[ALERT] {self.last_status_msg}")
                 self.barrier_controller.close_exit_barrier()
+                reason_voice_map = {
+                    "no_face": "no_face",
+                    "no_plate": "no_plate",
+                    "plate_not_found": "plate_not_found",
+                    "plate_mismatch": "plate_not_found",
+                    "face_mismatch": "face_mismatch",
+                }
+                self.voice.speak(reason_voice_map.get(verification.get("reason", ""), "checkout_failed"))
         finally:
             if not _already_locked:
                 with self._gate_lock:
@@ -990,6 +1168,8 @@ class DualCameraSmartParking:
         if primary_face is None:
             self.last_status_msg = "TIM XE THAT BAI: CHUA NHAN DIEN DUOC KHUON MAT! THU LAI [F]"
             self.last_status_color = (0, 0, 255)
+            self.set_gate_result("error", "TIM XE THAT BAI", "Khong nhan dien duoc khuon mat tai xe")
+            self.voice.speak("no_face")
             print("[ERROR] Tim xe that bai: Khong tim thay khuon mat tai xe.")
             return
 
@@ -1000,6 +1180,8 @@ class DualCameraSmartParking:
             sim_str = f"{session.get('score', 0.0):.2f}" if session else "0.00"
             self.last_status_msg = f"TIM XE THAT BAI: KHONG TIM THAY XE TRONG BAI (Sim: {sim_str})"
             self.last_status_color = (0, 0, 255)
+            self.set_gate_result("error", "TIM XE THAT BAI", f"Khong tim thay xe trung khop khuon mat (Sim: {sim_str})")
+            self.voice.speak("find_car_not_found")
             print(f"[ERROR] Khong tim thay phien gui xe trung khop khuon mat nay (Sim: {sim_str}).")
             return
 
@@ -1009,9 +1191,15 @@ class DualCameraSmartParking:
         # Locate assigned slot
         slot_info = self.get_slot_for_session(session_id)
         current_slot = slot_info["slot_display"]
+        slot_id = slot_info.get("slot_id")
 
         self.last_status_msg = f"TIM XE: Bien so [{saved_plate}] -> Vi tri: [{current_slot}]"
         self.last_status_color = (0, 255, 255)
+        self.set_gate_result("success", "DA TIM THAY XE", f"Bien so: {saved_plate} | Vi tri: {current_slot}")
+        if slot_id:
+            self.voice.speak_sequence(["find_car_found", f"slot_{slot_id}"])
+        else:
+            self.voice.speak("find_car_moving")
         print(f"[SUCCESS] TIM XE THANH CONG!")
         print(f"  -> Chu xe: #{session_id} | Bien so: {saved_plate}")
         print(f"  -> Vi tri hien tai trong bai: {current_slot}")
@@ -1151,7 +1339,10 @@ class DualCameraSmartParking:
             signal.signal(signal.SIGINT, self.request_shutdown)
 
         if not self.headless:
+            gui_w = int(getattr(config, "GUI_WINDOW_WIDTH", 800))
+            gui_h = int(getattr(config, "GUI_WINDOW_HEIGHT", 480))
             cv2.namedWindow(self.main_window_name, cv2.WINDOW_NORMAL)
+            cv2.resizeWindow(self.main_window_name, gui_w, gui_h)
             if self.is_fullscreen:
                 cv2.setWindowProperty(
                     self.main_window_name,
@@ -1354,6 +1545,12 @@ class DualCameraSmartParking:
                         cv2.WND_PROP_FULLSCREEN,
                         cv2.WINDOW_FULLSCREEN if self.is_fullscreen else cv2.WINDOW_NORMAL,
                     )
+                    if not self.is_fullscreen:
+                        cv2.resizeWindow(
+                            self.main_window_name,
+                            int(getattr(config, "GUI_WINDOW_WIDTH", 800)),
+                            int(getattr(config, "GUI_WINDOW_HEIGHT", 480)),
+                        )
 
                 # Check-in (ON-DEMAND Face + LP + Face Check - async worker)
                 if key in (ord("i"), ord("r"), ord("I"), ord("R")):
@@ -1388,6 +1585,8 @@ class DualCameraSmartParking:
                     sys.modules["web.webrtc"].close_all_peers()
             except Exception:
                 pass
+            if hasattr(self, "voice") and self.voice:
+                self.voice.cleanup()
             if hasattr(self, "barrier_controller") and self.barrier_controller:
                 self.barrier_controller.cleanup()
             self.cam_tracking.release()

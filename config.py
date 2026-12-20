@@ -176,6 +176,13 @@ SKIP_FRAMES = 1  # Process every frame (0), or skip frames (1, 2) to reduce CPU 
 # GUI / Display
 ENABLE_GUI = True  # Set to False when running headless over SSH without X11
 ENABLE_FULLSCREEN = True  # Launch unified GUI window in fullscreen mode (press [T] to toggle)
+GUI_WINDOW_WIDTH = 800    # Native display width (matches 5-inch 800x480 HDMI/DSI screen)
+GUI_WINDOW_HEIGHT = 480   # Native display height (matches 5-inch 800x480 HDMI/DSI screen)
+
+# Voice / Speaker Announcements (Offline pre-generated Vietnamese neural TTS clips)
+ENABLE_VOICE_AUDIO = True
+VOICE_AUDIO_DIR = BASE_DIR / "assets" / "audio"
+VOICE_VOLUME = 1.0        # PipeWire playback volume multiplier (0.0 - 1.5)
 
 # Web Server Settings (Flask Dashboard for Raspberry Pi 5)
 ENABLE_WEB_SERVER = True

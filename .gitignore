@@ -18,6 +18,7 @@ runs/
 *.log
 certs/
 snapshots/
+docs/
 
 # IDE & OS files
 .vscode/
