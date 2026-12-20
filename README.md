@@ -123,8 +123,8 @@ All subsystems were benchmarked directly on **Raspberry Pi 5 (Active Cooler)** i
 
 ### Option 1: One-Click Automated Setup (Recommended)
 ```bash
-git clone https://github.com/badat16/Pi5-Smart-Parking.git
-cd Pi5-Smart-Parking
+git clone https://github.com/badat16/Pi5-edge-ai-smart-parking.git
+cd Pi5-edge-ai-smart-parking
 chmod +x setup_rpi5.sh
 ./setup_rpi5.sh
 ```
@@ -195,7 +195,7 @@ journalctl -u smart-parking -f
 ## 📁 Project Structure
 
 ```text
-Pi5-Smart-Parking/
+Pi5-edge-ai-smart-parking/
 ├── config.py                     # Central config (Cameras, ONNX models, ROI, Fee, GUI 800x480, Voice, GPIO, Web)
 ├── main_parking_system.py        # Main orchestrator: Dual-Cam AI, 800x480 GUI, Voice, Barrier & Flask server
 ├── database.py                   # SQLite WAL manager (sessions, slot_id, fee_vnd, snapshots auto-cleanup)
